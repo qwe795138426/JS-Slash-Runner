@@ -19,9 +19,10 @@ type injectPromptsOptions = {
 };
 
 export function injectPrompts(prompts: InjectionPrompt[], { once = false }: injectPromptsOptions = {}) {
-  prompts.forEach(prompt =>
+  const owned = prompts.map(prompt => {
+    const id = prompt.id ?? uuidv4();
     setExtensionPrompt(
-      prompt.id ?? uuidv4(),
+      id,
       prompt.content ?? '',
       prompt.position === 'none' ? -1 : 1,
       prompt.depth ?? 0,
@@ -29,23 +30,26 @@ export function injectPrompts(prompts: InjectionPrompt[], { once = false }: inje
       { system: 0, user: 1, assistant: 2 }[prompt.role ?? 'system'],
       // @ts-expect-error `null` 按照实际接口是可行的
       prompt.filter ?? null,
-    ),
-  );
+    );
+    return { id, entry: extension_prompts[id] };
+  });
+
+  const events = once ? [iframe_events.GENERATION_ENDED, tavern_events.GENERATION_ENDED, tavern_events.GENERATION_STOPPED] : [];
 
   let deleted = false;
   const uninject = () => {
     if (deleted) {
       return;
     }
-    uninjectPrompts(prompts.map(p => p.id));
     deleted = true;
+    events.forEach(event => eventSource.removeListener(event, uninject));
+    $(window).off('pagehide', uninject);
+    for (const { id, entry } of owned) {
+      if (extension_prompts[id] === entry) delete extension_prompts[id];
+    }
   };
 
-  if (once) {
-    eventSource.once(iframe_events.GENERATION_ENDED, uninject);
-    eventSource.once(tavern_events.GENERATION_ENDED, uninject);
-    eventSource.once(tavern_events.GENERATION_STOPPED, uninject);
-  }
+  events.forEach(event => eventSource.on(event, uninject));
 
   $(window).on('pagehide', uninject);
 

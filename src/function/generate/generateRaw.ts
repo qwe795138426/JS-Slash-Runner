@@ -546,7 +546,7 @@ export async function handleCustomPath(
   if (oai_settings.squash_system_messages) {
     await chatCompletion.squashSystemMessages();
   }
-  const prompt = chatCompletion.getChat();
-  eventSource.emit(event_types.CHAT_COMPLETION_PROMPT_READY, { chat: prompt, dryRun: false });
-  return { prompt };
+  const eventData = { chat: chatCompletion.getChat(), dryRun: false };
+  await eventSource.emit(event_types.CHAT_COMPLETION_PROMPT_READY, eventData);
+  return { prompt: eventData.chat };
 }

@@ -102,7 +102,7 @@ class StreamingProcessor {
    * 处理流式增量并派发事件
    * @param data 流式数据，包含文本、结束标识与思维链内容
    */
-  onProgressStreaming(data: { text: string; isFinal: boolean; reasoning: string }) {
+  async onProgressStreaming(data: { text: string; isFinal: boolean; reasoning: string }) {
     const newText = data.text.slice(this.messageBuffer.length);
     this.messageBuffer = data.text;
     // @ts-expect-error 兼容酒馆旧版本
@@ -133,9 +133,10 @@ class StreamingProcessor {
       if (data.reasoning) {
         before_end_payload.reasoning = data.reasoning;
       }
-      eventSource.emit('js_generation_before_end', before_end_payload, this.generationId);
-      eventSource.emit('js_generation_ended', message, this.generationId, data.reasoning || undefined);
-      data.text = message;
+      await eventSource.emit('js_generation_before_end', before_end_payload, this.generationId);
+      this.abortController.signal.throwIfAborted();
+      this.result = before_end_payload.message;
+      await eventSource.emit('js_generation_ended', this.result, this.generationId, data.reasoning || undefined);
     }
   }
 
@@ -181,7 +182,8 @@ class StreamingProcessor {
       }
 
       if (!this.isStopped) {
-        this.onProgressStreaming({ text: this.result, isFinal: true, reasoning: this.reasoning });
+        this.abortController.signal.throwIfAborted();
+        await this.onProgressStreaming({ text: this.result, isFinal: true, reasoning: this.reasoning });
       } else {
         this.messageBuffer = '';
       }
@@ -408,6 +410,7 @@ async function* sendChatCompletionRequestStreaming(
       yield { text, toolCalls, state };
     }
   } finally {
+    await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
 }
@@ -501,11 +504,11 @@ async function handleResponse(
   if (reasoning) {
     before_end_payload.reasoning = reasoning;
   }
-  eventSource.emit('js_generation_before_end', before_end_payload, generationId);
-  eventSource.emit('js_generation_ended', content, generationId, reasoning || undefined);
+  await eventSource.emit('js_generation_before_end', before_end_payload, generationId);
+  await eventSource.emit('js_generation_ended', before_end_payload.message, generationId, reasoning || undefined);
 
   return createGenerateResult(
-    content,
+    before_end_payload.message,
     {
       ...(reasoning ? { reasoning } : {}),
       ...(reasoningSignature ? { reasoning_signature: reasoningSignature } : {}),
@@ -605,6 +608,7 @@ export async function generateResponse(
       }
     } else {
       const optionsInjector = (data: any) => {
+        eventSource.removeListener(event_types.CHAT_COMPLETION_SETTINGS_READY, optionsInjector);
         // 请求侧绕过宿主 UI「显示思考过程」开关，不碰全局 oai_settings
         data.include_reasoning = true;
         if (hasTools) {
@@ -615,7 +619,7 @@ export async function generateResponse(
           data.json_schema = effectiveJsonSchema;
         }
       };
-      eventSource.once(event_types.CHAT_COMPLETION_SETTINGS_READY, optionsInjector);
+      eventSource.on(event_types.CHAT_COMPLETION_SETTINGS_READY, optionsInjector);
       try {
         if (useStream) {
           const streamingProcessor = new StreamingProcessor(generationId, abortController);
