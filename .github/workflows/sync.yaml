@@ -13,6 +13,7 @@ concurrency:
 
 jobs:
   sync:
+    if: github.repository == 'N0VI028/JS-Slash-Runner'
     runs-on: ubuntu-latest
     steps:
       - uses: kujov/gitlab-sync@ec05efff6dfa33ffb5398d31caf3a256e5a9ea34
